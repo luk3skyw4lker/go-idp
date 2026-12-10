@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"fmt"
+	"html"
 	"net/url"
 	"time"
 
@@ -203,7 +204,7 @@ func (h *LoginHandlers) GetLogin(c fiber.Ctx) error {
     </form>
   </main>
 </body>
-</html>`, formAction, pendingID, pendingSAMLID))
+</html>`, html.EscapeString(formAction), html.EscapeString(pendingID), html.EscapeString(pendingSAMLID)))
 }
 
 func (h *LoginHandlers) PostLogin(c fiber.Ctx) error {
