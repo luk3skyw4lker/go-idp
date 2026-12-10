@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/url"
 	"strings"
@@ -429,11 +430,17 @@ func scopesAllAllowed(requested []string, allowed []string) bool {
 	return true
 }
 
+// randReader is the entropy source for randomToken; overridable in tests.
+var randReader io.Reader = rand.Reader
+
+// randomToken returns nBytes of crypto/rand output, base64url-encoded. It
+// panics if the system entropy source fails: these values are used as
+// authorization codes, session and request identifiers, and must never fall
+// back to something predictable.
 func randomToken(nBytes int) string {
 	b := make([]byte, nBytes)
-	if _, err := rand.Read(b); err != nil {
-		// Fallback: not cryptographically strong, but avoids crashing.
-		return fmt.Sprintf("%d", time.Now().UnixNano())
+	if _, err := io.ReadFull(randReader, b); err != nil {
+		panic(fmt.Sprintf("crypto/rand failure: %v", err))
 	}
 	return base64.RawURLEncoding.EncodeToString(b)
 }
