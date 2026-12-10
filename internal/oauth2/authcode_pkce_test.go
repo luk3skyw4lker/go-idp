@@ -345,3 +345,64 @@ func TestTokenAuthorizationCode_Confidential_RequiresClientSecret(t *testing.T) 
 		t.Fatalf("expected 200 with client_secret, got %d", resp.StatusCode)
 	}
 }
+
+func newAuthCodeHandler(t *testing.T) (*Handlers, string) {
+	t.Helper()
+	verifier := strings.Repeat("b", 48)
+	store := &mockStore{
+		client: postgres.Client{
+			ClientID:                "demo-client",
+			AllowedGrantTypes:       []string{"authorization_code"},
+			AllowedScopes:           []string{"openid"},
+			RedirectURIsJSON:        `["http://localhost:8081/callback"]`,
+			TokenEndpointAuthMethod: "none",
+		},
+		authCodeEnabled: true,
+		authCode: postgres.AuthorizationCode{
+			Code:                "authcode1",
+			ClientID:            "demo-client",
+			RedirectURI:         "http://localhost:8081/callback",
+			CodeChallenge:       pkceS256(verifier),
+			CodeChallengeMethod: "S256",
+			UserID:              "u1",
+		},
+	}
+	return NewHandlers(store, config.Config{JWTAccessTTL: 15 * time.Minute}, &mockIDTokenIssuer{token: "id"}), verifier
+}
+
+func TestTokenAuthorizationCode_ClientIDAndRedirectURIBinding(t *testing.T) {
+	cases := []struct {
+		name        string
+		clientID    *string
+		redirectURI *string
+		wantStatus  int
+	}{
+		{"both valid", strp("demo-client"), strp("http://localhost:8081/callback"), http.StatusOK},
+		{"missing client_id", nil, strp("http://localhost:8081/callback"), http.StatusBadRequest},
+		{"missing redirect_uri", strp("demo-client"), nil, http.StatusBadRequest},
+		{"empty redirect_uri", strp("demo-client"), strp(""), http.StatusBadRequest},
+		{"wrong client_id", strp("other-client"), strp("http://localhost:8081/callback"), http.StatusUnauthorized},
+		{"wrong redirect_uri", strp("demo-client"), strp("http://evil.example/callback"), http.StatusUnauthorized},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, verifier := newAuthCodeHandler(t)
+			form := url.Values{}
+			form.Set("grant_type", "authorization_code")
+			form.Set("code", "authcode1")
+			form.Set("code_verifier", verifier)
+			if tc.clientID != nil {
+				form.Set("client_id", *tc.clientID)
+			}
+			if tc.redirectURI != nil {
+				form.Set("redirect_uri", *tc.redirectURI)
+			}
+			resp := performTokenRequest(t, h, form.Encode())
+			if resp.StatusCode != tc.wantStatus {
+				t.Fatalf("expected %d, got %d", tc.wantStatus, resp.StatusCode)
+			}
+		})
+	}
+}
+
+func strp(s string) *string { return &s }

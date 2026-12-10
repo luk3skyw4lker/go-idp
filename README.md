@@ -217,7 +217,7 @@ Typical flow:
 1. Register your callback URI in GoIdP
 2. Redirect users to `GET /authorize` with `code_challenge` and `nonce`
 3. Handle callback with `code` + `state`
-4. Exchange code at `POST /token` with `code_verifier`
+4. Exchange code at `POST /token` with `code`, `code_verifier`, `client_id` and `redirect_uri` (both required; must match the authorize request)
    Minimum authorize params:
 
 - `response_type=code`
