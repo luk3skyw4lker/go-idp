@@ -22,6 +22,7 @@ type mockStore struct {
 	user            postgres.User
 	authCode        postgres.AuthorizationCode
 	authCodeEnabled bool
+	userLookups     int
 }
 
 func (m *mockStore) GetClientByClientID(ctx context.Context, clientID string) (postgres.Client, error) {
@@ -44,6 +45,7 @@ func (m *mockStore) ConsumeAuthorizationCode(ctx context.Context, code string) (
 }
 
 func (m *mockStore) GetUserByUsername(ctx context.Context, username string) (postgres.User, error) {
+	m.userLookups++
 	return m.user, nil
 }
 
@@ -483,5 +485,37 @@ func TestTokenAuthorizationCode_Confidential_BadClientSecret_DoesNotLeakTokens(t
 	}
 	if issuer.accessCalls != 0 {
 		t.Fatalf("token issuer must not be called")
+	}
+}
+
+func TestTokenPassword_Confidential_ClientAuthBeforeUserCheck(t *testing.T) {
+	for _, secret := range []string{"", "wrong"} {
+		issuer := &mockIDTokenIssuer{token: "id-token"}
+		c := confidentialClient(t, "s3cr3t")
+		h := newPasswordGrantHandlerWithClient(t, issuer, &c)
+
+		form := url.Values{}
+		form.Set("grant_type", "password")
+		form.Set("client_id", "demo-client")
+		if secret != "" {
+			form.Set("client_secret", secret)
+		}
+		form.Set("username", "alice")
+		form.Set("password", "not-the-password")
+
+		resp := performTokenRequest(t, h, form.Encode())
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("secret=%q: expected 401, got %d", secret, resp.StatusCode)
+		}
+		var body map[string]any
+		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if body["error"] != "invalid_client" {
+			t.Fatalf("secret=%q: expected invalid_client before user check, got %v", secret, body["error"])
+		}
+		if n := h.store.(*mockStore).userLookups; n != 0 {
+			t.Fatalf("secret=%q: expected no user lookup without valid client auth, got %d", secret, n)
+		}
 	}
 }
