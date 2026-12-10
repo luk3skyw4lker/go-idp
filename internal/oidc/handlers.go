@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -238,7 +240,7 @@ func (h *Handlers) userIDFromSessionOrJWT(c fiber.Ctx) (string, string, error) {
 	if !looksLikeJWT(token) {
 		slog.Info("userinfo_bearer_not_jwt",
 			"request_id", requestIDFromCtx(c),
-			"token", token,
+			"token_fingerprint", tokenFingerprint(token),
 			"token_len", len(token),
 		)
 		return "", "", errors.New("bearer token is not a jwt")
@@ -255,6 +257,14 @@ func (h *Handlers) userIDFromSessionOrJWT(c fiber.Ctx) (string, string, error) {
 		return "", "", errors.New("missing sub in jwt")
 	}
 	return sub, "jwt_bearer", nil
+}
+
+// tokenFingerprint returns a short, non-reversible identifier for a bearer
+// token (first 8 hex chars of its SHA-256) so it can be correlated in logs
+// without exposing the token itself.
+func tokenFingerprint(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:4])
 }
 
 func (h *Handlers) verifyJWT(ctx context.Context, token string) error {
