@@ -2,6 +2,7 @@ package saml
 
 import (
 	"bytes"
+	"compress/flate"
 	"compress/zlib"
 	"context"
 	"crypto/rand"
@@ -494,6 +495,10 @@ func parseAuthnRequest(xmlBytes []byte) (AuthnRequest, error) {
 	return AuthnRequest{ID: id, Issuer: issuerText}, nil
 }
 
+// maxInflatedSAMLRequestBytes caps the size of a decompressed SAMLRequest to
+// guard against decompression bombs.
+const maxInflatedSAMLRequestBytes = 1 << 20 // 1 MiB
+
 func decodeSAMLRequest(b64 string) ([]byte, error) {
 	slog.Debug("saml_decode_request_input",
 		"saml_request_b64", b64,
@@ -515,18 +520,17 @@ func decodeSAMLRequest(b64 string) ([]byte, error) {
 		return raw, nil
 	}
 
-	// Try DEFLATE/Zlib (some test SPs still send deflated payloads).
-	r, err := zlib.NewReader(bytes.NewReader(raw))
-	if err != nil {
-		slog.Warn("saml_decode_inflate_reader_failed",
+	// Try zlib first (some test SPs send zlib-wrapped payloads), then fall back
+	// to raw DEFLATE as used by the SAML HTTP-Redirect binding.
+	decoded, err := inflateLimited(raw, true)
+	if err != nil && !errors.Is(err, errSAMLRequestTooLarge) {
+		slog.Debug("saml_decode_zlib_failed_trying_raw_deflate",
 			"error", err.Error(),
 		)
-		return nil, err
+		decoded, err = inflateLimited(raw, false)
 	}
-	defer r.Close()
-	decoded, err := io.ReadAll(r)
 	if err != nil {
-		slog.Warn("saml_decode_inflate_read_failed",
+		slog.Warn("saml_decode_inflate_failed",
 			"error", err.Error(),
 		)
 		return nil, err
@@ -535,6 +539,33 @@ func decodeSAMLRequest(b64 string) ([]byte, error) {
 		"saml_request_decoded", string(decoded),
 	)
 	return decoded, nil
+}
+
+var errSAMLRequestTooLarge = errors.New("inflated SAMLRequest exceeds size limit")
+
+// inflateLimited decompresses data as zlib (useZlib) or raw DEFLATE, refusing
+// output larger than maxInflatedSAMLRequestBytes.
+func inflateLimited(data []byte, useZlib bool) ([]byte, error) {
+	var r io.ReadCloser
+	if useZlib {
+		zr, err := zlib.NewReader(bytes.NewReader(data))
+		if err != nil {
+			return nil, err
+		}
+		r = zr
+	} else {
+		r = flate.NewReader(bytes.NewReader(data))
+	}
+	defer r.Close()
+
+	out, err := io.ReadAll(io.LimitReader(r, maxInflatedSAMLRequestBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(out) > maxInflatedSAMLRequestBytes {
+		return nil, errSAMLRequestTooLarge
+	}
+	return out, nil
 }
 
 func localName(tag string) string {
