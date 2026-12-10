@@ -6,8 +6,10 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/xml"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"log/slog"
 	"net/url"
@@ -552,20 +554,18 @@ func randomToken(nBytes int) string {
 }
 
 func urlQueryEscape(s string) string {
-	return strings.ReplaceAll(s, "+", "%20")
+	return url.QueryEscape(s)
 }
 
 func xmlEscape(s string) string {
-	return strings.ReplaceAll(s, "&", "&amp;")
+	var b strings.Builder
+	// xml.EscapeText only fails if the writer fails; strings.Builder never does.
+	_ = xml.EscapeText(&b, []byte(s))
+	return b.String()
 }
 
 func htmlEscape(s string) string {
-	// etree/Go templates handle escaping; we keep this minimal.
-	s = strings.ReplaceAll(s, "&", "&amp;")
-	s = strings.ReplaceAll(s, "\"", "&quot;")
-	s = strings.ReplaceAll(s, "<", "&lt;")
-	s = strings.ReplaceAll(s, ">", "&gt;")
-	return s
+	return html.EscapeString(s)
 }
 
 func redirectWithSAMLResponse(acsURL, samlResponseB64, relayState string) (string, error) {
