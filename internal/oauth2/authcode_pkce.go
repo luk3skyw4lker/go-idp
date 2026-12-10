@@ -187,6 +187,11 @@ func (h *Handlers) tokenAuthorizationCode(c fiber.Ctx) error {
 	if code == "" || codeVerifier == "" {
 		return h.oauthError(c, fiber.StatusBadRequest, "invalid_request", "missing code or code_verifier", "token_code_or_verifier_missing")
 	}
+	// RFC 6749 §4.1.3: client_id is required for public clients and
+	// redirect_uri is required because it is always sent to /authorize here.
+	if clientID == "" || redirectURI == "" {
+		return h.oauthError(c, fiber.StatusBadRequest, "invalid_request", "missing client_id or redirect_uri", "token_client_id_or_redirect_uri_missing")
+	}
 
 	authCode, err := h.store.ConsumeAuthorizationCode(ctx, code)
 	if err != nil {
@@ -194,10 +199,10 @@ func (h *Handlers) tokenAuthorizationCode(c fiber.Ctx) error {
 	}
 
 	// Client + redirect_uri binding.
-	if clientID != "" && authCode.ClientID != clientID {
+	if authCode.ClientID != clientID {
 		return h.oauthError(c, fiber.StatusUnauthorized, "invalid_grant", "invalid client_id for code", "token_code_client_id_mismatch")
 	}
-	if redirectURI != "" && authCode.RedirectURI != redirectURI {
+	if authCode.RedirectURI != redirectURI {
 		return h.oauthError(c, fiber.StatusUnauthorized, "invalid_grant", "invalid redirect_uri for code", "token_code_redirect_uri_mismatch")
 	}
 
