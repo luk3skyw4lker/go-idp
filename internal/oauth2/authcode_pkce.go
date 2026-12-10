@@ -219,7 +219,7 @@ func (h *Handlers) tokenAuthorizationCode(c fiber.Ctx) error {
 	if err != nil {
 		return h.oauthError(c, fiber.StatusUnauthorized, "invalid_client", "invalid client_id", "token_client_not_found_for_code")
 	}
-	if err := h.requireClientSecret(c, client); err != nil {
+	if ok, err := h.requireClientSecret(c, client); !ok {
 		return err
 	}
 
@@ -297,7 +297,7 @@ func (h *Handlers) tokenPassword(c fiber.Ctx) error {
 		return h.oauthError(c, fiber.StatusUnauthorized, "access_denied", "invalid credentials", "token_password_mismatch")
 	}
 
-	if err := h.requireClientSecret(c, client); err != nil {
+	if ok, err := h.requireClientSecret(c, client); !ok {
 		return err
 	}
 
@@ -341,18 +341,21 @@ func (h *Handlers) tokenPassword(c fiber.Ctx) error {
 }
 
 // requireClientSecret enforces client_secret for confidential clients (client_secret_hash set).
-func (h *Handlers) requireClientSecret(c fiber.Ctx, client postgres.Client) error {
+// It returns ok=false when authentication failed; the error response has then
+// already been written and the caller must stop and return err (which is nil
+// when the response was written successfully).
+func (h *Handlers) requireClientSecret(c fiber.Ctx, client postgres.Client) (ok bool, err error) {
 	if client.ClientSecretHash == nil || strings.TrimSpace(*client.ClientSecretHash) == "" {
-		return nil
+		return true, nil
 	}
 	provided := c.FormValue("client_secret")
 	if provided == "" {
-		return h.oauthError(c, fiber.StatusUnauthorized, "invalid_client", "missing client_secret", "token_client_secret_missing")
+		return false, h.oauthError(c, fiber.StatusUnauthorized, "invalid_client", "missing client_secret", "token_client_secret_missing")
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(*client.ClientSecretHash), []byte(provided)); err != nil {
-		return h.oauthError(c, fiber.StatusUnauthorized, "invalid_client", "invalid client_secret", "token_client_secret_mismatch")
+		return false, h.oauthError(c, fiber.StatusUnauthorized, "invalid_client", "invalid client_secret", "token_client_secret_mismatch")
 	}
-	return nil
+	return true, nil
 }
 
 func (h *Handlers) oauthError(c fiber.Ctx, status int, oauthErr, description, cause string) error {

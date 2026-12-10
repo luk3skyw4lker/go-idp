@@ -406,3 +406,82 @@ func TestTokenAuthorizationCode_ClientIDAndRedirectURIBinding(t *testing.T) {
 }
 
 func strp(s string) *string { return &s }
+
+func TestToken_Confidential_BadClientSecret_DoesNotLeakTokens(t *testing.T) {
+	for _, secret := range []string{"", "wrong"} {
+		issuer := &mockIDTokenIssuer{token: "id-token"}
+		c := confidentialClient(t, "s3cr3t")
+		h := newPasswordGrantHandlerWithClient(t, issuer, &c)
+
+		form := url.Values{}
+		form.Set("grant_type", "password")
+		form.Set("client_id", "demo-client")
+		if secret != "" {
+			form.Set("client_secret", secret)
+		}
+		form.Set("username", "alice")
+		form.Set("password", "password123")
+		form.Set("scope", "openid")
+		form.Set("nonce", "n")
+
+		resp := performTokenRequest(t, h, form.Encode())
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("secret=%q: expected 401, got %d", secret, resp.StatusCode)
+		}
+		var body map[string]any
+		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if body["access_token"] != nil || body["id_token"] != nil {
+			t.Fatalf("secret=%q: tokens leaked in 401 response: %v", secret, body)
+		}
+		if body["error"] != "invalid_client" {
+			t.Fatalf("secret=%q: expected invalid_client, got %v", secret, body["error"])
+		}
+		if issuer.accessCalls != 0 || issuer.calls != 0 {
+			t.Fatalf("secret=%q: token issuer must not be called", secret)
+		}
+	}
+}
+
+func TestTokenAuthorizationCode_Confidential_BadClientSecret_DoesNotLeakTokens(t *testing.T) {
+	verifier := strings.Repeat("a", 48)
+	c := confidentialClient(t, "s3cr3t")
+	issuer := &mockIDTokenIssuer{token: "id"}
+	store := &mockStore{
+		client:          c,
+		authCodeEnabled: true,
+		authCode: postgres.AuthorizationCode{
+			Code:                "authcode1",
+			ClientID:            "demo-client",
+			RedirectURI:         "http://localhost:8081/callback",
+			CodeChallenge:       pkceS256(verifier),
+			CodeChallengeMethod: "S256",
+			UserID:              "u1",
+		},
+	}
+	h := NewHandlers(store, config.Config{JWTAccessTTL: 15 * time.Minute}, issuer)
+
+	form := url.Values{}
+	form.Set("grant_type", "authorization_code")
+	form.Set("code", "authcode1")
+	form.Set("code_verifier", verifier)
+	form.Set("client_id", "demo-client")
+	form.Set("redirect_uri", "http://localhost:8081/callback")
+	form.Set("client_secret", "wrong")
+
+	resp := performTokenRequest(t, h, form.Encode())
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401, got %d", resp.StatusCode)
+	}
+	var body map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if body["access_token"] != nil || body["error"] != "invalid_client" {
+		t.Fatalf("expected invalid_client without tokens, got %v", body)
+	}
+	if issuer.accessCalls != 0 {
+		t.Fatalf("token issuer must not be called")
+	}
+}
