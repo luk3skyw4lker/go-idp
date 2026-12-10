@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"html"
+	"io"
 	"net/url"
 	"time"
 
@@ -279,11 +280,17 @@ func (h *LoginHandlers) redirectWithCode(redirectURI, code, state string) string
 
 func requestContext(c fiber.Ctx) context.Context { return c }
 
+// randReader is the entropy source for randomToken; overridable in tests.
+var randReader io.Reader = rand.Reader
+
+// randomToken returns nBytes of crypto/rand output, base64url-encoded. It
+// panics if the system entropy source fails: these values are used as
+// authorization codes, session and request identifiers, and must never fall
+// back to something predictable.
 func randomToken(nBytes int) string {
 	b := make([]byte, nBytes)
-	if _, err := rand.Read(b); err != nil {
-		// Fall back to something deterministic; only for local testing.
-		return base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf("%d", time.Now().UnixNano())))
+	if _, err := io.ReadFull(randReader, b); err != nil {
+		panic(fmt.Sprintf("crypto/rand failure: %v", err))
 	}
 	return base64.RawURLEncoding.EncodeToString(b)
 }

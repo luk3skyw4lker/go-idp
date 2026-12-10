@@ -575,11 +575,17 @@ func localName(tag string) string {
 	return tag
 }
 
+// randReader is the entropy source for randomToken; overridable in tests.
+var randReader io.Reader = rand.Reader
+
+// randomToken returns nBytes of crypto/rand output, base64url-encoded. It
+// panics if the system entropy source fails: these values are used as
+// authorization codes, session and request identifiers, and must never fall
+// back to something predictable.
 func randomToken(nBytes int) string {
 	b := make([]byte, nBytes)
-	_, err := rand.Read(b)
-	if err != nil {
-		return fmt.Sprintf("%d", time.Now().UnixNano())
+	if _, err := io.ReadFull(randReader, b); err != nil {
+		panic(fmt.Sprintf("crypto/rand failure: %v", err))
 	}
 	return base64.RawURLEncoding.EncodeToString(b)
 }
