@@ -280,6 +280,11 @@ func (h *Handlers) tokenPassword(c fiber.Ctx) error {
 	if err != nil {
 		return h.oauthError(c, fiber.StatusUnauthorized, "invalid_client", "invalid client_id", "token_password_client_not_found")
 	}
+	// Authenticate the client before touching user credentials so the endpoint
+	// cannot be used as a password oracle without the client secret.
+	if ok, err := h.requireClientSecret(c, client); !ok {
+		return err
+	}
 	if !contains(client.AllowedGrantTypes, "password") {
 		return h.oauthError(c, fiber.StatusBadRequest, "unauthorized_client", "grant not allowed", "token_password_grant_not_allowed")
 	}
@@ -295,10 +300,6 @@ func (h *Handlers) tokenPassword(c fiber.Ctx) error {
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)); err != nil {
 		return h.oauthError(c, fiber.StatusUnauthorized, "access_denied", "invalid credentials", "token_password_mismatch")
-	}
-
-	if ok, err := h.requireClientSecret(c, client); !ok {
-		return err
 	}
 
 	if h.tokenIssuer == nil {
